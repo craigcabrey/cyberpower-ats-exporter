@@ -18,11 +18,23 @@ const SERIAL_READ_SLICE: Duration = Duration::from_millis(250);
 const SHUTDOWN_SLEEP_SLICE: Duration = Duration::from_millis(200);
 const MAX_AUTH_STEPS: usize = 6;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ExporterState {
     pub metrics: MetricsSnapshot,
     pub raw_status: Option<String>,
     pub last_success_instant: Option<Instant>,
+    pub started_at: Instant,
+}
+
+impl Default for ExporterState {
+    fn default() -> Self {
+        Self {
+            metrics: MetricsSnapshot::default(),
+            raw_status: None,
+            last_success_instant: None,
+            started_at: Instant::now(),
+        }
+    }
 }
 
 pub struct PollResult {

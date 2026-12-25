@@ -28,6 +28,7 @@ use crate::serial::{ExporterState, spawn_poller};
 struct AppState {
     exporter: Arc<RwLock<ExporterState>>,
     ready_max_age: Duration,
+    liveness_max_stale: Duration,
 }
 
 #[tokio::main]
@@ -42,6 +43,7 @@ async fn main() -> Result<()> {
 
     let config = Config::from_env()?;
     let ready_max_age = config.poll_interval.saturating_mul(3);
+    let liveness_max_stale = config.liveness_max_stale;
     let listen_addr = config.listen_addr;
 
     info!(
@@ -50,6 +52,7 @@ async fn main() -> Result<()> {
         serial_baud = config.serial_baud,
         poll_interval_secs = config.poll_interval.as_secs_f64(),
         serial_timeout_secs = config.serial_timeout.as_secs_f64(),
+        liveness_max_stale_secs = liveness_max_stale.as_secs_f64(),
         "starting cyberpower-ats-exporter"
     );
 
@@ -61,6 +64,7 @@ async fn main() -> Result<()> {
     let app_state = AppState {
         exporter,
         ready_max_age,
+        liveness_max_stale,
     };
 
     let router = Router::new()
@@ -166,12 +170,28 @@ async fn status_handler(State(state): State<AppState>) -> Response {
     }
 }
 
-async fn healthz_handler() -> impl IntoResponse {
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
-        "ok\n",
-    )
+async fn healthz_handler(State(state): State<AppState>) -> impl IntoResponse {
+    let reference = {
+        let guard = state.exporter.read().expect("exporter state lock poisoned");
+        guard.last_success_instant.unwrap_or(guard.started_at)
+    };
+
+    if reference.elapsed() <= state.liveness_max_stale {
+        (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            "ok\n".to_string(),
+        )
+    } else {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+            format!(
+                "stale: no successful ATS poll within {}s\n",
+                state.liveness_max_stale.as_secs()
+            ),
+        )
+    }
 }
 
 async fn readyz_handler(State(state): State<AppState>) -> impl IntoResponse {
@@ -218,5 +238,78 @@ async fn shutdown_signal() {
     tokio::select! {
         () = ctrl_c => {},
         () = terminate => {},
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn make_state(exporter: ExporterState, liveness_max_stale: Duration) -> AppState {
+        AppState {
+            exporter: Arc::new(RwLock::new(exporter)),
+            ready_max_age: Duration::from_secs(90),
+            liveness_max_stale,
+        }
+    }
+
+    #[tokio::test]
+    async fn healthz_ok_on_fresh_startup() {
+        let state = make_state(ExporterState::default(), Duration::from_secs(600));
+        let resp = healthz_handler(State(state)).await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"ok\n");
+    }
+
+    #[tokio::test]
+    async fn healthz_503_on_stale_startup_without_polls() {
+        let exporter = ExporterState {
+            started_at: Instant::now() - Duration::from_secs(120),
+            last_success_instant: None,
+            ..ExporterState::default()
+        };
+        let state = make_state(exporter, Duration::from_secs(60));
+        let resp = healthz_handler(State(state)).await.into_response();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"stale: no successful ATS poll within 60s\n");
+    }
+
+    #[tokio::test]
+    async fn healthz_ok_with_recent_poll_even_after_long_uptime() {
+        let exporter = ExporterState {
+            started_at: Instant::now() - Duration::from_secs(3600),
+            last_success_instant: Some(Instant::now() - Duration::from_secs(10)),
+            ..ExporterState::default()
+        };
+        let state = make_state(exporter, Duration::from_secs(60));
+        let resp = healthz_handler(State(state)).await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"ok\n");
+    }
+
+    #[tokio::test]
+    async fn healthz_503_when_last_poll_is_stale() {
+        let exporter = ExporterState {
+            started_at: Instant::now() - Duration::from_secs(3600),
+            last_success_instant: Some(Instant::now() - Duration::from_secs(120)),
+            ..ExporterState::default()
+        };
+        let state = make_state(exporter, Duration::from_secs(60));
+        let resp = healthz_handler(State(state)).await.into_response();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], b"stale: no successful ATS poll within 60s\n");
     }
 }

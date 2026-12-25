@@ -8,6 +8,7 @@ pub const DEFAULT_SERIAL_DEVICE: &str = "/dev/ats";
 pub const DEFAULT_SERIAL_BAUD: u32 = 9600;
 pub const DEFAULT_POLL_INTERVAL: &str = "30s";
 pub const DEFAULT_SERIAL_TIMEOUT: &str = "10s";
+pub const DEFAULT_LIVENESS_MAX_STALE: &str = "10m";
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -16,6 +17,7 @@ pub struct Config {
     pub serial_baud: u32,
     pub poll_interval: Duration,
     pub serial_timeout: Duration,
+    pub liveness_max_stale: Duration,
     pub username: String,
     pub password: String,
 }
@@ -62,6 +64,12 @@ impl Config {
         let serial_timeout = parse_duration(&timeout_raw)
             .with_context(|| format!("invalid SERIAL_TIMEOUT '{timeout_raw}'"))?;
 
+        let liveness_raw = lookup("LIVENESS_MAX_STALE")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_LIVENESS_MAX_STALE.to_string());
+        let liveness_max_stale = parse_duration(&liveness_raw)
+            .with_context(|| format!("invalid LIVENESS_MAX_STALE '{liveness_raw}'"))?;
+
         let username = lookup("ATS_USERNAME")
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
@@ -77,6 +85,7 @@ impl Config {
             serial_baud,
             poll_interval,
             serial_timeout,
+            liveness_max_stale,
             username,
             password,
         })
@@ -191,6 +200,7 @@ mod tests {
         assert_eq!(cfg.serial_baud, 9600);
         assert_eq!(cfg.poll_interval, Duration::from_secs(30));
         assert_eq!(cfg.serial_timeout, Duration::from_secs(10));
+        assert_eq!(cfg.liveness_max_stale, Duration::from_secs(600));
         assert_eq!(cfg.username, "cyber");
         assert_eq!(cfg.password, "secret");
     }
@@ -203,6 +213,7 @@ mod tests {
             ("SERIAL_BAUD", "19200"),
             ("POLL_INTERVAL", "1m"),
             ("SERIAL_TIMEOUT", "5"),
+            ("LIVENESS_MAX_STALE", "5m"),
             ("ATS_USERNAME", "admin"),
             ("ATS_PASSWORD", "pw"),
         ]);
@@ -213,6 +224,7 @@ mod tests {
         assert_eq!(cfg.serial_baud, 19200);
         assert_eq!(cfg.poll_interval, Duration::from_secs(60));
         assert_eq!(cfg.serial_timeout, Duration::from_secs(5));
+        assert_eq!(cfg.liveness_max_stale, Duration::from_secs(300));
         assert_eq!(cfg.username, "admin");
         assert_eq!(cfg.password, "pw");
     }

@@ -15,6 +15,7 @@ All configuration is via environment variables:
 | `SERIAL_BAUD` | `9600` | Serial baud rate (8N1, no flow control). |
 | `POLL_INTERVAL` | `30s` | Poll interval (e.g. `30s`, `1m`, `2m30s`, or plain seconds like `30`). |
 | `SERIAL_TIMEOUT` | `10s` | Per-command serial login/poll deadline. |
+| `LIVENESS_MAX_STALE` | `10m` | Maximum time since startup or the last successful poll before `/healthz` returns `503` (forces container restart and `/dev/ats` re-bind). |
 | `ATS_USERNAME` | *(required)* | ATS serial CLI username (not required in `--parse-file` mode). |
 | `ATS_PASSWORD` | *(required)* | ATS serial CLI password (not required in `--parse-file` mode). |
 | `RUST_LOG` | `info` | Tracing filter level (e.g. `info`, `debug`, `cyberpower_ats_exporter=debug`). |
@@ -23,7 +24,7 @@ All configuration is via environment variables:
 
 - `GET /metrics` — Prometheus text exposition metrics (always returns `200`, reporting `ats_scrape_success 0` before the first poll or when the last poll fails).
 - `GET /status` — Latest raw `devsta show` output as `text/plain; charset=utf-8` (`503` before the first successful poll).
-- `GET /healthz` — Liveness probe (always `200 ok`).
+- `GET /healthz` — Liveness probe (`200 ok` if a successful poll completed within `LIVENESS_MAX_STALE`, or within `LIVENESS_MAX_STALE` of startup before the first poll; otherwise `503` so Kubernetes recreates the container and re-binds `/dev/ats`).
 - `GET /readyz` — Readiness probe (`200 ok` if the last successful poll completed within `3 * POLL_INTERVAL`, otherwise `503`).
 
 ## Metrics
