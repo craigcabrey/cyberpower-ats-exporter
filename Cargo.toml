@@ -1,0 +1,13 @@
+[package]
+name = "cyberpower-ats-exporter"
+version = "0.1.0"
+edition = "2024"
+description = "Prometheus exporter for CyberPower PDU24001 automatic transfer switches via serial CLI"
+
+[dependencies]
+anyhow = "1"
+axum = "0.8"
+serialport = { version = "4", default-features = false }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
